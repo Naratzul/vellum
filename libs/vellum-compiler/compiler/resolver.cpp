@@ -88,10 +88,8 @@ Opt<VellumVariable> Resolver::getLocalVarInCurrentScope(
 
 Opt<VellumValue> Resolver::resolveIdentifier(
     VellumIdentifier identifier) const {
-  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-    if (auto var = it->getVariable(identifier)) {
-      return var;
-    }
+  if (auto var = findLocalVariable(identifier)) {
+    return var;
   }
 
   if (auto id = object.findIdentifier(identifier)) {
@@ -114,9 +112,7 @@ Opt<VellumValue> Resolver::resolveIdentifier(
 }
 
 bool Resolver::isInstanceMember(VellumIdentifier identifier) const {
-  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-    if (it->getVariable(identifier)) return false;
-  }
+  if (findLocalVariable(identifier)) return false;
 
   if (auto id = object.findIdentifier(identifier)) {
     switch (id->getType()) {
@@ -146,37 +142,16 @@ Opt<VellumValue> Resolver::resolveProperty(VellumType type,
     return std::nullopt;
   }
 
-  bool typeMatches = false;
-
-  if (type == object.getType()) {
-    typeMatches = true;
-  } else {
-    auto module = importLibrary->findModule(object.getType().asIdentifier());
-    if (module && module->getType() == ImportModuleType::Papyrus) {
-      typeMatches = equalsCaseInsensitive(type.asIdentifier(),
-                                          object.getType().asIdentifier());
-    }
-  }
-
-  if (typeMatches) {
+  if (isObjectScriptType(type)) {
     if (auto prop = object.findProperty(member)) {
       return prop;
     }
-    if (parentType && parentType->getState() == VellumTypeState::Identifier) {
-      if (auto module = importLibrary->findModule(parentType->asIdentifier())) {
-        if (auto parentResolver = module->getResolver()) {
-          return parentResolver->resolveProperty(*parentType, member);
-        }
-      }
-    }
-    return std::nullopt;
+    return resolveParentProperty(member);
   }
 
   if (type.getState() == VellumTypeState::Identifier) {
-    if (auto module = importLibrary->findModule(type.asIdentifier())) {
-      if (auto resolver = module->getResolver()) {
-        return resolver->resolveProperty(type, member);
-      }
+    if (const Resolver* resolver = moduleResolver(type.asIdentifier())) {
+      return resolver->resolveProperty(type, member);
     }
   }
 
@@ -207,30 +182,15 @@ Opt<VellumFunction> Resolver::resolveFunction(VellumType type,
     return std::nullopt;
   }
 
-  bool typeMatches = false;
-
-  if (type == object.getType()) {
-    typeMatches = true;
-  } else {
-    auto module = importLibrary->findModule(object.getType().asIdentifier());
-    if (module && module->getType() == ImportModuleType::Papyrus) {
-      typeMatches = equalsCaseInsensitive(type.asIdentifier(),
-                                          object.getType().asIdentifier());
-    }
-  }
-
-  if (typeMatches) {
+  if (isObjectScriptType(type)) {
     if (auto func = object.findFunction(function)) {
       return func;
     }
 
     // Papyrus treats identifiers as case-insensitive; Vellum modules stay exact.
-    if (auto module =
-            importLibrary->findModule(object.getType().asIdentifier())) {
-      if (module->getType() == ImportModuleType::Papyrus) {
-        if (auto func = object.findFunctionCaseInsensitive(function)) {
-          return func;
-        }
+    if (isPapyrusModule(object.getType().asIdentifier())) {
+      if (auto func = object.findFunctionCaseInsensitive(function)) {
+        return func;
       }
     }
 
@@ -238,11 +198,7 @@ Opt<VellumFunction> Resolver::resolveFunction(VellumType type,
       return func;
     }
 
-    if (auto func = resolveParentFunction(function)) {
-      return func;
-    }
-
-    return std::nullopt;
+    return resolveParentFunction(function);
   }
 
   if (type.getState() == VellumTypeState::Identifier) {
@@ -262,10 +218,10 @@ Opt<VellumFunction> Resolver::getEmptyStateFunction(
 
 Opt<VellumFunction> Resolver::resolveParentFunction(
     VellumIdentifier function) const {
-  if (!parentType || parentType->getState() != VellumTypeState::Identifier) {
-    return std::nullopt;
+  if (auto type = parentIdentifier()) {
+    return resolveModuleFunction(*type, function);
   }
-  return resolveModuleFunction(*parentType, function);
+  return std::nullopt;
 }
 
 Vec<ImportedFunction> Resolver::resolveImportedFunction(
@@ -273,10 +229,7 @@ Vec<ImportedFunction> Resolver::resolveImportedFunction(
   Vec<ImportedFunction> result;
 
   for (const auto& importName : importedObjects) {
-    auto module = importLibrary->findModule(importName);
-    if (!module) continue;
-
-    auto resolver = module->getResolver();
+    const Resolver* resolver = moduleResolver(importName);
     if (!resolver) continue;
 
     auto type = resolver->getObjectType();
@@ -292,12 +245,9 @@ Vec<ImportedFunction> Resolver::resolveImportedFunction(
 
 Opt<VellumValue> Resolver::resolveParentProperty(
     VellumIdentifier member) const {
-  if (!parentType || parentType->getState() != VellumTypeState::Identifier) {
-    return std::nullopt;
-  }
-  if (auto module = importLibrary->findModule(parentType->asIdentifier())) {
-    if (auto parentResolver = module->getResolver()) {
-      return parentResolver->resolveProperty(*parentType, member);
+  if (auto type = parentIdentifier()) {
+    if (const Resolver* parentResolver = moduleResolver(type->asIdentifier())) {
+      return parentResolver->resolveProperty(*type, member);
     }
   }
   return std::nullopt;
@@ -305,10 +255,8 @@ Opt<VellumValue> Resolver::resolveParentProperty(
 
 Opt<VellumVariable> Resolver::resolveVariable(VellumType type,
                                               VellumIdentifier name) const {
-  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-    if (auto var = it->getVariable(name)) {
-      return var;
-    }
+  if (auto var = findLocalVariable(name)) {
+    return var;
   }
 
   if (type == object.getType()) {
@@ -316,10 +264,8 @@ Opt<VellumVariable> Resolver::resolveVariable(VellumType type,
   }
 
   if (type.getState() == VellumTypeState::Identifier) {
-    if (auto module = importLibrary->findModule(type.asIdentifier())) {
-      if (auto resolver = module->getResolver()) {
-        return resolver->getObject().findVariable(name);
-      }
+    if (const Resolver* resolver = moduleResolver(type.asIdentifier())) {
+      return resolver->getObject().findVariable(name);
     }
   }
 
@@ -405,30 +351,19 @@ const Resolver* Resolver::findScriptResolver(
   }
 
   for (const auto& importedObject : importedObjects) {
-    if (importedObject == scriptName) {
-      if (auto module = importLibrary->findModule(importedObject)) {
-        if (auto res = module->getResolver()) {
-          return res.get();
-        }
-      }
-    }
-    if (auto module = importLibrary->findModule(importedObject)) {
-      if (module->getType() == ImportModuleType::Papyrus &&
-          equalsCaseInsensitive(importedObject, scriptName)) {
-        if (auto res = module->getResolver()) {
-          return res.get();
-        }
-      }
-    }
-  }
-
-  if (auto module = importLibrary->findModule(scriptName)) {
+    auto module = importLibrary->findModule(importedObject);
+    if (!module) continue;
+    const bool matches =
+        importedObject == scriptName ||
+        (module->getType() == ImportModuleType::Papyrus &&
+         equalsCaseInsensitive(importedObject, scriptName));
+    if (!matches) continue;
     if (auto res = module->getResolver()) {
       return res.get();
     }
   }
 
-  return nullptr;
+  return moduleResolver(scriptName);
 }
 
 bool Resolver::isScriptSubtypeOf(VellumIdentifier derived,
@@ -463,17 +398,50 @@ bool Resolver::isScriptSubtypeOf(VellumIdentifier derived,
 
 Opt<VellumFunction> Resolver::resolveModuleFunction(
     VellumType type, VellumIdentifier function) const {
-  auto module = importLibrary->findModule(type.asIdentifier());
-  if (!module) {
-    return std::nullopt;
-  }
-
-  auto resolver = module->getResolver();
+  const Resolver* resolver = moduleResolver(type.asIdentifier());
   if (!resolver) {
     return std::nullopt;
   }
+  return resolver->resolveFunction(type, function);
+}
 
-  auto func = resolver->resolveFunction(type, function);
-  return func;
+const Resolver* Resolver::moduleResolver(VellumIdentifier name) const {
+  auto module = importLibrary->findModule(name);
+  return module ? module->getResolver().get() : nullptr;
+}
+
+bool Resolver::isPapyrusModule(VellumIdentifier name) const {
+  auto module = importLibrary->findModule(name);
+  return module && module->getType() == ImportModuleType::Papyrus;
+}
+
+bool Resolver::isObjectScriptType(VellumType type) const {
+  const VellumType objectType = object.getType();
+  if (type == objectType) {
+    return true;
+  }
+  if (type.getState() != VellumTypeState::Identifier ||
+      objectType.getState() != VellumTypeState::Identifier) {
+    return false;
+  }
+  const VellumIdentifier objectId = objectType.asIdentifier();
+  return isPapyrusModule(objectId) &&
+         equalsCaseInsensitive(type.asIdentifier(), objectId);
+}
+
+Opt<VellumVariable> Resolver::findLocalVariable(VellumIdentifier name) const {
+  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+    if (auto var = it->getVariable(name)) {
+      return var;
+    }
+  }
+  return std::nullopt;
+}
+
+Opt<VellumType> Resolver::parentIdentifier() const {
+  if (!parentType || parentType->getState() != VellumTypeState::Identifier) {
+    return std::nullopt;
+  }
+  return parentType;
 }
 }  // namespace vellum

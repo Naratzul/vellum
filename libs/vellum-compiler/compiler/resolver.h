@@ -139,5 +139,11 @@ class Resolver {
 
   Opt<VellumFunction> resolveModuleFunction(VellumType type,
                                             VellumIdentifier function) const;
+
+  const Resolver* moduleResolver(VellumIdentifier name) const;
+  bool isPapyrusModule(VellumIdentifier name) const;
+  bool isObjectScriptType(VellumType type) const;
+  Opt<VellumVariable> findLocalVariable(VellumIdentifier name) const;
+  Opt<VellumType> parentIdentifier() const;
 };
 }  // namespace vellum
