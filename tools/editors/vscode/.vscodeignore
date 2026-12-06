@@ -36,3 +36,5 @@ eslint.config.mjs
 !server/win32-x64/**
 !server/win32-x64/vellum-lsp.exe
 !server/win32-x64/*.dll
+!server/darwin-arm64/**
+!server/darwin-arm64/vellum-lsp

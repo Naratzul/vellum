@@ -33,6 +33,7 @@
 
 .idea/
 .vscode/
+.zed/
 build/
 cmake-build-debug/
 *.DS_Store

@@ -9,11 +9,13 @@ on:
   workflow_dispatch:
 
 jobs:
-  package:
-    runs-on: windows-latest
+  build-lsp:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     environment: ${{ startsWith(github.ref, 'refs/tags/vscode-v') && 'production' || null }}
-    permissions:
-      contents: read
 
     steps:
       - uses: actions/checkout@v4
@@ -47,61 +49,45 @@ jobs:
       - name: Build
         run: cmake --build ${{ github.workspace }}/build --config ${{ steps.build.outputs.config }}
 
-      - name: Read Sentry release
-        if: steps.build.outputs.is_release == 'true'
-        id: sentry_release
+      - name: Determine artifact platform
+        id: platform
         shell: pwsh
         run: |
-          $version = & "${{ github.workspace }}/tools/scripts/read-cmake-project-version.ps1" `
-            -CMakeListsPath "${{ github.workspace }}/apps/vellum-lsp/CMakeLists.txt"
-          "name=vellum-lsp@$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $os = '${{ runner.os }}'
+          if ($os -eq 'Windows') {
+            "platform=win32-x64" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } elseif ($os -eq 'macOS') {
+            "platform=darwin-arm64" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+          # The cmake --install target copies to bin/vellum-lsp/
+          "binary_dir=${{ github.workspace }}/bin/vellum-lsp" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Install sentry-cli
-        if: steps.build.outputs.is_release == 'true'
-        shell: bash
-        run: |
-          export INSTALL_DIR="$GITHUB_WORKSPACE/.sentry-cli"
-          export SENTRY_CLI_VERSION="2.39.1"
-          curl -sL https://sentry.io/get-cli/ | bash
-          echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+      - name: Upload LSP server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vellum-lsp-${{ steps.platform.outputs.platform }}
+          path: |
+            ${{ steps.platform.outputs.binary_dir }}/
+          if-no-files-found: error
 
-      - name: Create Sentry release and upload debug symbols
-        if: steps.build.outputs.is_release == 'true'
-        shell: bash
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ secrets.SENTRY_LSP_PROJECT }}
-        run: |
-          set -euo pipefail
+  package-extension:
+    needs: build-lsp
+    runs-on: windows-latest
+    environment: ${{ startsWith(github.ref, 'refs/tags/vscode-v') && 'production' || null }}
+    permissions:
+      contents: read
 
-          release="${{ steps.sentry_release.outputs.name }}"
-          build_dir="${{ github.workspace }}/build/apps/vellum-lsp/${{ steps.build.outputs.config }}"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-          if [ -z "${SENTRY_ORG}" ] || [ -z "${SENTRY_PROJECT}" ] || [ -z "${SENTRY_AUTH_TOKEN}" ]; then
-            echo "::error::Sentry secrets missing (SENTRY_ORG / SENTRY_LSP_PROJECT / SENTRY_AUTH_TOKEN). Check the production environment."
-            exit 1
-          fi
-
-          if ! command -v sentry-cli >/dev/null 2>&1; then
-            echo "::error::sentry-cli not found on PATH"
-            echo "PATH=${PATH}"
-            ls -la "${GITHUB_WORKSPACE}/.sentry-cli" || true
-            exit 1
-          fi
-
-          echo "sentry-cli: $(command -v sentry-cli)"
-          sentry-cli --version
-          echo "Build dir: ${build_dir}"
-          ls -la "${build_dir}"
-
-          sentry-cli releases new "${release}" --org "${SENTRY_ORG}" --project "${SENTRY_PROJECT}"
-          sentry-cli releases set-commits "${release}" --auto --ignore-missing --org "${SENTRY_ORG}" --project "${SENTRY_PROJECT}"
-          sentry-cli debug-files upload \
-            --org "${SENTRY_ORG}" \
-            --project "${SENTRY_PROJECT}" \
-            "${build_dir}"
-          sentry-cli releases finalize "${release}" --org "${SENTRY_ORG}" --project "${SENTRY_PROJECT}"
+      - name: Download server binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vellum-lsp-*
+          path: ${{ github.workspace }}/bin/vellum-lsp
+          merge-multiple: true
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -115,8 +101,12 @@ jobs:
         run: npm ci
 
       - name: Package VSIX
+        shell: pwsh
         working-directory: tools/editors/vscode
-        run: npm run package
+        run: |
+          node scripts/package.js `
+            --platform win32-x64 --server-path ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp.exe `
+            --platform darwin-arm64 --server-path ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp
 
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v4
@@ -127,7 +117,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/vscode-v')
-    needs: package
+    needs: package-extension
     runs-on: ubuntu-latest
     permissions:
       contents: write

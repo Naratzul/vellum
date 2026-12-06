@@ -5,35 +5,63 @@ const fs = require('fs');
 const path = require('path');
 
 const extensionRoot = path.join(__dirname, '..');
-const monorepoRoot = path.join(extensionRoot, '..', '..', '..');
-const defaultServerExe = path.join(monorepoRoot, 'bin', 'vellum-lsp', 'vellum-lsp.exe');
-const stagedServerDir = path.join(extensionRoot, 'server', 'win32-x64');
-const stagedServerExe = path.join(stagedServerDir, 'vellum-lsp.exe');
+
+const PLATFORMS = {
+	'win32-x64':    { exe: 'vellum-lsp.exe', copyDlls: true },
+	'darwin-arm64': { exe: 'vellum-lsp',     copyDlls: false },
+};
 
 function parseArgs(argv) {
-	let serverPath = defaultServerExe;
-	for (let i = 0; i < argv.length; i++) {
+	const entries = [];
+	let i = 0;
+
+	while (i < argv.length) {
 		const arg = argv[i];
-		if (arg === '--server-path' || arg === '-s') {
-			const next = argv[++i];
-			if (!next) {
-				fail('Missing value for --server-path');
+		if (arg === '--platform' || arg === '-p') {
+			const platform = argv[++i];
+			if (!platform) fail('Missing value for --platform');
+			if (!PLATFORMS[platform]) {
+				fail(`Unknown platform: ${platform}. Supported: ${Object.keys(PLATFORMS).join(', ')}`);
 			}
-			serverPath = path.resolve(next);
+			const pathVal = argv[++i];
+			if (!pathVal || pathVal.startsWith('--')) {
+				fail(`Missing --server-path after --platform ${platform}`);
+			}
+			entries.push({ platform, serverPath: path.resolve(pathVal) });
 		} else if (arg === '--help' || arg === '-h') {
-			console.log(`Usage: node scripts/package.js [--server-path <path>]
-
-Stages vellum-lsp into server/win32-x64/, packages a VSIX, then removes the staged server.
-
-Options:
-  --server-path, -s   Path to vellum-lsp.exe (default: ${defaultServerExe})
-`);
+			printHelp();
 			process.exit(0);
 		} else {
 			fail(`Unknown argument: ${arg}`);
 		}
+		i++;
 	}
-	return serverPath;
+
+	if (entries.length === 0) {
+		fail('At least one --platform / --server-path pair is required.');
+	}
+
+	return entries;
+}
+
+function printHelp() {
+	console.log(`Usage: node scripts/package.js [options]
+
+Stages vellum-lsp binaries into server/<platform>/, packages a VSIX,
+then removes the staged servers. At least one --platform pair is required.
+
+Options:
+  --platform <name> --server-path <path>   Stage a server binary for a platform.
+                                            Repeat for multiple platforms.
+                                            Supported platforms: ${Object.keys(PLATFORMS).join(', ')}
+  --help, -h                               Show this help
+
+Examples:
+  # Windows + macOS ARM
+  node scripts/package.js \
+    --platform win32-x64 --server-path ../bin/vellum-lsp/vellum-lsp.exe \
+    --platform darwin-arm64 --server-path ../bin/vellum-lsp/vellum-lsp
+`);
 }
 
 function fail(message) {
@@ -41,7 +69,8 @@ function fail(message) {
 	process.exit(1);
 }
 
-function copyServer(serverPath) {
+function stageEntry(entry) {
+	const { platform, serverPath } = entry;
 	if (!fs.existsSync(serverPath)) {
 		fail(
 			`vellum-lsp executable not found at: ${serverPath}\n` +
@@ -49,22 +78,27 @@ function copyServer(serverPath) {
 		);
 	}
 
-	fs.rmSync(path.join(extensionRoot, 'server'), { recursive: true, force: true });
-	fs.mkdirSync(stagedServerDir, { recursive: true });
-	fs.copyFileSync(serverPath, stagedServerExe);
+	const cfg = PLATFORMS[platform];
+	const stagedDir = path.join(extensionRoot, 'server', platform);
+	const stagedExe = path.join(stagedDir, cfg.exe);
 
-	const serverDir = path.dirname(serverPath);
-	for (const name of fs.readdirSync(serverDir)) {
-		if (!name.toLowerCase().endsWith('.dll')) {
-			continue;
-		}
-		const src = path.join(serverDir, name);
-		if (fs.statSync(src).isFile()) {
-			fs.copyFileSync(src, path.join(stagedServerDir, name));
+	fs.mkdirSync(stagedDir, { recursive: true });
+	fs.copyFileSync(serverPath, stagedExe);
+
+	if (cfg.copyDlls) {
+		const serverDir = path.dirname(serverPath);
+		for (const name of fs.readdirSync(serverDir)) {
+			if (!name.toLowerCase().endsWith('.dll')) {
+				continue;
+			}
+			const src = path.join(serverDir, name);
+			if (fs.statSync(src).isFile()) {
+				fs.copyFileSync(src, path.join(stagedDir, name));
+			}
 		}
 	}
 
-	console.log(`Staged server at ${stagedServerExe}`);
+	console.log(`Staged server: ${platform} → ${stagedExe}`);
 }
 
 function readVersion() {
@@ -89,11 +123,17 @@ function cleanStagedServer() {
 	console.log('Removed staged server/ directory');
 }
 
-const serverPath = parseArgs(process.argv.slice(2));
+const entries = parseArgs(process.argv.slice(2));
 
 (async () => {
 	try {
-		copyServer(serverPath);
+		// Start fresh
+		fs.rmSync(path.join(extensionRoot, 'server'), { recursive: true, force: true });
+
+		for (const entry of entries) {
+			stageEntry(entry);
+		}
+
 		const version = readVersion();
 		await runVsce(version);
 	} finally {
