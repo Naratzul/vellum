@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     environment: ${{ startsWith(github.ref, 'refs/tags/vscode-v') && 'production' || null }}
 
@@ -51,16 +51,18 @@ jobs:
 
       - name: Determine artifact platform
         id: platform
-        shell: pwsh
+        shell: bash
         run: |
-          $os = '${{ runner.os }}'
-          if ($os -eq 'Windows') {
-            "platform=win32-x64" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          } elseif ($os -eq 'macOS') {
-            "platform=darwin-arm64" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          }
+          os="${{ runner.os }}"
+          if [ "$os" = "Windows" ]; then
+            echo "platform=win32-x64" >> "$GITHUB_OUTPUT"
+          elif [ "$os" = "macOS" ]; then
+            echo "platform=darwin-arm64" >> "$GITHUB_OUTPUT"
+          elif [ "$os" = "Linux" ]; then
+            echo "platform=linux-x64" >> "$GITHUB_OUTPUT"
+          fi
           # The cmake --install target copies to bin/vellum-lsp/
-          "binary_dir=${{ github.workspace }}/bin/vellum-lsp" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          echo "binary_dir=${{ github.workspace }}/bin/vellum-lsp" >> "$GITHUB_OUTPUT"
 
       - name: Upload LSP server artifact
         uses: actions/upload-artifact@v4
@@ -102,7 +104,7 @@ jobs:
 
       - name: Package VSIX
         working-directory: tools/editors/vscode
-        run: node scripts/package.js --platform win32-x64 ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp.exe --platform darwin-arm64 ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp
+        run: node scripts/package.js --platform win32-x64 ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp.exe --platform darwin-arm64 ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp --platform linux-x64 ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp
 
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v4

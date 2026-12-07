@@ -7,9 +7,10 @@ const path = require('path');
 const extensionRoot = path.join(__dirname, '..');
 
 const PLATFORMS = {
-	'win32-x64':    { exe: 'vellum-lsp.exe', copyDlls: true },
-	'darwin-arm64': { exe: 'vellum-lsp',     copyDlls: false },
-};
+		'win32-x64':    { exe: 'vellum-lsp.exe', copyDlls: true },
+		'darwin-arm64': { exe: 'vellum-lsp',     copyDlls: false },
+		'linux-x64':    { exe: 'vellum-lsp',     copyDlls: false },
+	};
 
 function parseArgs(argv) {
 	const entries = [];
