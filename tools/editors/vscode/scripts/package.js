@@ -85,6 +85,11 @@ function stageEntry(entry) {
 	fs.mkdirSync(stagedDir, { recursive: true });
 	fs.copyFileSync(serverPath, stagedExe);
 
+	// Artifact transfers strip executable bits; restore them on non-Windows
+	if (!cfg.copyDlls) {
+		fs.chmodSync(stagedExe, 0o755);
+	}
+
 	if (cfg.copyDlls) {
 		const serverDir = path.dirname(serverPath);
 		for (const name of fs.readdirSync(serverDir)) {
