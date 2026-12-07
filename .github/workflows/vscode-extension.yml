@@ -103,7 +103,7 @@ jobs:
       - name: Package VSIX
         shell: pwsh
         working-directory: tools/editors/vscode
-        run: node scripts/package.js --platform win32-x64 --server-path ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp.exe --platform darwin-arm64 --server-path ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp
+        run: node scripts/package.js --platform win32-x64 ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp.exe --platform darwin-arm64 ${{ github.workspace }}/bin/vellum-lsp/vellum-lsp
 
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v4

@@ -25,7 +25,7 @@ function parseArgs(argv) {
 			}
 			const pathVal = argv[++i];
 			if (!pathVal || pathVal.startsWith('--')) {
-				fail(`Missing --server-path after --platform ${platform}`);
+				fail(`Missing path after --platform ${platform}`);
 			}
 			entries.push({ platform, serverPath: path.resolve(pathVal) });
 		} else if (arg === '--help' || arg === '-h') {
@@ -38,7 +38,7 @@ function parseArgs(argv) {
 	}
 
 	if (entries.length === 0) {
-		fail('At least one --platform / --server-path pair is required.');
+		fail('At least one --platform / path pair is required.');
 	}
 
 	return entries;
@@ -51,7 +51,7 @@ Stages vellum-lsp binaries into server/<platform>/, packages a VSIX,
 then removes the staged servers. At least one --platform pair is required.
 
 Options:
-  --platform <name> --server-path <path>   Stage a server binary for a platform.
+  --platform <name> <path>                 Stage a server binary for a platform.
                                             Repeat for multiple platforms.
                                             Supported platforms: ${Object.keys(PLATFORMS).join(', ')}
   --help, -h                               Show this help
@@ -59,8 +59,8 @@ Options:
 Examples:
   # Windows + macOS ARM
   node scripts/package.js \
-    --platform win32-x64 --server-path ../bin/vellum-lsp/vellum-lsp.exe \
-    --platform darwin-arm64 --server-path ../bin/vellum-lsp/vellum-lsp
+    --platform win32-x64 ../bin/vellum-lsp/vellum-lsp.exe \
+    --platform darwin-arm64 ../bin/vellum-lsp/vellum-lsp
 `);
 }
 
